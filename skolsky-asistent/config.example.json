@@ -1,0 +1,16 @@
+{
+  "edupage": {
+    "subdomain": "nazovskoly",
+    "username": "meno",
+    "password": "heslo"
+  },
+  "outlook": {
+    "enabled": true,
+    "mail_days": 3,
+    "calendar_days": 7,
+    "mail_preview": true
+  },
+  "app": {
+    "port": 8765
+  }
+}

@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Školský asistent</title>
+<style>
+:root{
+  --bg:#f4f5f7; --card:#fff; --ink:#1b1f27; --muted:#6b7280; --line:#e5e7eb;
+  --accent:#2563eb; --accent-soft:#e8f0fe; --warn:#b45309; --warn-soft:#fef3c7;
+  --ok:#15803d; --danger:#b91c1c; --now:#dcfce7;
+}
+@media (prefers-color-scheme:dark){
+  :root{--bg:#0f1218; --card:#171b24; --ink:#e8eaee; --muted:#98a1b3; --line:#262c38;
+    --accent:#6ea0ff; --accent-soft:#1c2a47; --warn:#f5b04d; --warn-soft:#3a2d12;
+    --ok:#4ade80; --danger:#f87171; --now:#12331f;}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:15px/1.45 "Segoe UI",system-ui,-apple-system,sans-serif}
+header{display:flex;align-items:center;justify-content:space-between;gap:16px;
+  padding:18px 28px 6px;flex-wrap:wrap}
+h1{margin:0;font-size:26px;font-weight:650;letter-spacing:-.3px}
+.sub{color:var(--muted);font-size:14px;margin-top:2px}
+.clock{font-size:34px;font-weight:300;font-variant-numeric:tabular-nums;text-align:right}
+.bar{display:flex;gap:10px;align-items:center;justify-content:flex-end;color:var(--muted);font-size:13px}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--ink);
+  border-radius:8px;padding:6px 12px}
+button:hover{border-color:var(--accent);color:var(--accent)}
+button:disabled{opacity:.5;cursor:default}
+.banner{margin:8px 28px 0;padding:9px 14px;border-radius:8px;background:var(--warn-soft);
+  color:var(--warn);font-size:13.5px}
+main{display:grid;grid-template-columns:1.1fr 1fr;gap:16px;padding:14px 28px 28px}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+.col{display:flex;flex-direction:column;gap:16px;min-width:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.card h2{margin:0 0 10px;font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);
+  display:flex;justify-content:space-between;align-items:center;font-weight:600}
+.count{background:var(--accent-soft);color:var(--accent);border-radius:99px;padding:1px 9px;font-size:12px}
+.empty{color:var(--muted);font-size:14px;padding:4px 0}
+.row{display:flex;gap:12px;padding:8px 10px;border-radius:9px;align-items:baseline}
+.row+.row{margin-top:2px}
+.row.now{background:var(--now)}
+.row.past{opacity:.5}
+.t{flex:0 0 96px;font-variant-numeric:tabular-nums;color:var(--muted);font-size:13.5px}
+.main{flex:1;min-width:0}
+.title{font-weight:560}
+.meta{color:var(--muted);font-size:13px;overflow:hidden;text-overflow:ellipsis}
+.tag{font-size:11.5px;border-radius:6px;padding:1px 7px;background:var(--accent-soft);color:var(--accent);margin-left:6px;font-weight:600}
+.tag.warn{background:var(--warn-soft);color:var(--warn)}
+.day{font-size:12.5px;font-weight:650;color:var(--accent);margin:12px 0 2px}
+.day:first-of-type{margin-top:0}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent);margin-right:7px}
+.dot.read{background:transparent;border:1.5px solid var(--line)}
+.task{display:flex;gap:10px;align-items:center;padding:5px 2px}
+.task input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent)}
+.task.done span{text-decoration:line-through;color:var(--muted)}
+.task .x{margin-left:auto;border:0;background:none;color:var(--muted);padding:0 6px}
+.add{display:flex;gap:8px;margin-top:8px}
+.add input{flex:1;font:inherit;padding:7px 10px;border-radius:8px;border:1px solid var(--line);
+  background:var(--bg);color:var(--ink)}
+.due{font-size:12.5px;color:var(--muted);margin-left:auto;white-space:nowrap}
+.due.soon{color:var(--danger);font-weight:600}
+.src{font-size:11.5px;color:var(--muted);margin-left:8px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1 id="greet">Dobré ráno</h1>
+    <div class="sub" id="date"></div>
+  </div>
+  <div>
+    <div class="clock" id="clock"></div>
+    <div class="bar"><span id="updated"></span><button id="refresh">↻ Obnoviť</button></div>
+  </div>
+</header>
+<div id="errors"></div>
+
+<main>
+  <div class="col">
+    <section class="card"><h2>Dnešný rozvrh <span class="count" id="n-today"></span></h2><div id="today"></div></section>
+    <section class="card"><h2>Najbližších 7 dní <span class="count" id="n-cal"></span></h2><div id="calendar"></div></section>
+    <section class="card"><h2>Zajtra</h2><div id="tomorrow"></div></section>
+  </div>
+  <div class="col">
+    <section class="card"><h2>Úlohy <span class="count" id="n-tasks"></span></h2>
+      <div id="tasks"></div>
+      <form class="add" id="addform"><input id="newtask" placeholder="Pridať vlastnú úlohu…" autocomplete="off"><button>Pridať</button></form>
+    </section>
+    <section class="card"><h2>Dôležité e-maily <span class="count" id="n-mail"></span></h2><div id="mail"></div></section>
+    <section class="card"><h2>EduPage – oznámenia <span class="count" id="n-notif"></span></h2><div id="notifs"></div></section>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pad = n => String(n).padStart(2, "0");
+const hhmm = d => pad(d.getHours()) + ":" + pad(d.getMinutes());
+const startOfDay = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const dayDiff = d => Math.round((startOfDay(d) - startOfDay(new Date())) / 864e5);
+const dayLabel = d => {
+  const k = dayDiff(d);
+  if (k === 0) return "Dnes";
+  if (k === 1) return "Zajtra";
+  return d.toLocaleDateString("sk-SK", {weekday: "long", day: "numeric", month: "numeric"});
+};
+const rel = d => {
+  const h = (Date.now() - d) / 36e5;
+  if (h < 1) return "pred " + Math.max(1, Math.round(h * 60)) + " min";
+  if (h < 24) return "pred " + Math.round(h) + " h";
+  return d.toLocaleDateString("sk-SK", {weekday: "short", day: "numeric", month: "numeric"});
+};
+const empty = t => `<div class="empty">${t}</div>`;
+let DATA = null;
+
+function tick() {
+  const n = new Date();
+  $("clock").textContent = hhmm(n);
+  const h = n.getHours();
+  $("greet").textContent = h < 10 ? "Dobré ráno" : h < 18 ? "Dobrý deň" : "Dobrý večer";
+  $("date").textContent = n.toLocaleDateString("sk-SK", {weekday: "long", day: "numeric", month: "long", year: "numeric"});
+}
+
+function lessons(list, live) {
+  if (!list.length) return empty("Žiadne hodiny.");
+  const now = hhmm(new Date());
+  return list.map(l => {
+    const cls = !live ? "" : (now >= l.from && now < l.to) ? "now" : (now >= l.to ? "past" : "");
+    return `<div class="row ${cls}"><div class="t">${esc(l.from)}–${esc(l.to)}</div>
+      <div class="main"><div class="title">${esc(l.subject || "—")}${l.klass ? `<span class="tag">${esc(l.klass)}</span>` : ""}</div>
+      <div class="meta">${l.period ? l.period + ". hodina" : ""}${l.room ? " · učebňa " + esc(l.room) : ""}</div></div></div>`;
+  }).join("");
+}
+
+function calendar(list) {
+  if (!list.length) return empty("V kalendári nič nenájdené.");
+  let last = "", html = "";
+  for (const e of list) {
+    const s = new Date(e.start), d = new Date(e.end);
+    const lab = dayLabel(s);
+    if (lab !== last) { html += `<div class="day">${esc(lab)}</div>`; last = lab; }
+    const time = e.allday ? "celý deň" : hhmm(s) + "–" + hhmm(d);
+    html += `<div class="row"><div class="t">${time}</div><div class="main"><div class="title">${esc(e.title)}</div>
+      ${e.location ? `<div class="meta">${esc(e.location)}</div>` : ""}</div></div>`;
+  }
+  return html;
+}
+
+function mail(list) {
+  if (!list.length) return empty("Žiadne nové ani označené správy.");
+  return list.map(m => {
+    const tags = (m.flagged ? `<span class="tag warn">vybaviť</span>` : "") + (m.important ? `<span class="tag warn">dôležité</span>` : "");
+    return `<div class="row"><div class="main"><div class="title"><span class="dot ${m.unread ? "" : "read"}"></span>${esc(m.subject)}${tags}</div>
+      <div class="meta">${esc(m.from)} · ${rel(new Date(m.received))}</div>
+      ${m.preview ? `<div class="meta">${esc(m.preview)}</div>` : ""}</div></div>`;
+  }).join("");
+}
+
+function notifs(list) {
+  if (!list.length) return empty("Žiadne nové oznámenia.");
+  return list.map(n => `<div class="row"><div class="main"><div class="title">${esc(n.text)}</div>
+    <div class="meta">${esc(n.kind)}${n.time ? " · " + rel(new Date(n.time)) : ""}</div></div></div>`).join("");
+}
+
+/* ---- úlohy: EduPage + označené maily + vlastné (uložené v prehliadači) ---- */
+function loadMine() { try { return JSON.parse(localStorage.getItem("tasks") || "[]"); } catch { return []; } }
+function saveMine(t) { try { localStorage.setItem("tasks", JSON.stringify(t)); } catch {} }
+
+function tasks() {
+  const mine = loadMine();
+  const auto = [];
+  (DATA?.homework || []).forEach(h => auto.push({title: h.title, src: "EduPage" + (h.subject ? " · " + h.subject : ""), due: h.due}));
+  (DATA?.mail || []).filter(m => m.flagged).forEach(m => auto.push({title: m.subject, src: "e-mail · " + m.from}));
+  auto.sort((a, b) => (a.due || "9") < (b.due || "9") ? -1 : 1);
+  let html = auto.map(a => {
+    let due = "";
+    if (a.due) {
+      const k = dayDiff(new Date(a.due));
+      due = `<span class="due ${k <= 1 ? "soon" : ""}">${k < 0 ? "po termíne" : dayLabel(new Date(a.due)).toLowerCase()}</span>`;
+    }
+    return `<div class="task"><span class="dot"></span><div><div class="title">${esc(a.title)}</div><div class="meta">${esc(a.src)}</div></div>${due}</div>`;
+  }).join("");
+  html += mine.map((t, i) => `<div class="task ${t.done ? "done" : ""}">
+    <input type="checkbox" data-i="${i}" ${t.done ? "checked" : ""}><span>${esc(t.text)}</span><button class="x" data-x="${i}" title="Zmazať">✕</button></div>`).join("");
+  $("tasks").innerHTML = html || empty("Žiadne úlohy. 🎉");
+  $("n-tasks").textContent = auto.length + mine.filter(t => !t.done).length || "";
+}
+
+$("tasks").addEventListener("click", e => {
+  const m = loadMine();
+  if (e.target.dataset.i !== undefined) { m[+e.target.dataset.i].done = e.target.checked; saveMine(m); tasks(); }
+  if (e.target.dataset.x !== undefined) { m.splice(+e.target.dataset.x, 1); saveMine(m); tasks(); }
+});
+$("addform").addEventListener("submit", e => {
+  e.preventDefault();
+  const v = $("newtask").value.trim();
+  if (!v) return;
+  const m = loadMine(); m.push({text: v, done: false}); saveMine(m);
+  $("newtask").value = ""; tasks();
+});
+
+function render() {
+  const d = DATA;
+  if (!d || d.empty) { $("updated").textContent = "Načítavam dáta…"; tasks(); return; }
+  $("errors").innerHTML = (d.errors || []).map(e => `<div class="banner">⚠ ${esc(e)}</div>`).join("");
+  $("updated").textContent = "Aktualizované " + hhmm(new Date(d.generated));
+  $("today").innerHTML = lessons(d.timetable.today, true);
+  $("n-today").textContent = d.timetable.today.length || "";
+  $("tomorrow").innerHTML = lessons(d.timetable.tomorrow, false);
+  const cal = d.calendar.filter(e => new Date(e.end) > new Date());
+  $("calendar").innerHTML = calendar(cal);
+  $("n-cal").textContent = cal.length || "";
+  $("mail").innerHTML = mail(d.mail);
+  $("n-mail").textContent = d.mail.length || "";
+  $("notifs").innerHTML = notifs(d.notifications);
+  $("n-notif").textContent = d.notifications.length || "";
+  tasks();
+}
+
+async function load() {
+  try { DATA = await (await fetch("/api/data")).json(); } catch { DATA = null; }
+  render();
+}
+
+async function refresh() {
+  const b = $("refresh");
+  b.disabled = true; b.textContent = "Obnovujem…";
+  try { await fetch("/api/refresh", {method: "POST"}); } catch {}
+  for (let i = 0; i < 90; i++) {            // max ~3 min
+    await new Promise(r => setTimeout(r, 2000));
+    try { if (!(await (await fetch("/api/status")).json()).refreshing) break; } catch {}
+  }
+  await load();
+  b.disabled = false; b.textContent = "↻ Obnoviť";
+}
+
+$("refresh").addEventListener("click", refresh);
+setInterval(() => fetch("/api/ping").catch(() => {}), 5000);
+setInterval(() => { tick(); if (DATA && !DATA.empty) $("today").innerHTML = lessons(DATA.timetable.today, true); }, 30000);
+setInterval(refresh, 30 * 60 * 1000);       // automatická obnova každých 30 min
+tick(); load();
+// server pri štarte sťahuje čerstvé dáta na pozadí – po chvíli ich dotiahni
+(async () => { for (let i = 0; i < 90; i++) { await new Promise(r => setTimeout(r, 2000));
+  try { const s = await (await fetch("/api/status")).json(); if (!s.refreshing) { await load(); break; } } catch {} } })();
+</script>
+</body>
+</html>
