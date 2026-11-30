@@ -16,7 +16,12 @@ CONFIG_FILE = BASE / "config.json"
 def load_config():
     if not CONFIG_FILE.exists():
         return {}
-    return json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+    try:
+        return json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))   # znáša aj BOM z Poznámkového bloku
+    except json.JSONDecodeError as e:
+        raise RuntimeError(
+            f"config.json má chybu v zápise na riadku {e.lineno}, stĺpci {e.colno}: {e.msg}.\n"
+            "Skontroluj čiarky na koncoch riadkov (posledný riadok v bloku nemá mať čiarku) a uvodzovky.")
 
 
 def _name(x):

@@ -107,8 +107,21 @@ def watchdog():
             os._exit(0)
 
 
+def fatal(msg):
+    (BASE / "app.log").write_text(msg, encoding="utf-8")
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(0, msg, "Školský asistent – chyba", 0x10)
+    except Exception:
+        print(msg)
+    sys.exit(1)
+
+
 def main():
-    port = int(fetch_data.load_config().get("app", {}).get("port", 8765))
+    try:
+        port = int(fetch_data.load_config().get("app", {}).get("port", 8765))
+    except Exception as e:
+        fatal(str(e))
     url = f"http://127.0.0.1:{port}/"
     try:
         server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
