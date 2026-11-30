@@ -23,6 +23,8 @@ def _name(x):
     """Z objektu knižnice (Subject, Teacher, Classroom...) vytiahne názov."""
     if x is None:
         return ""
+    if isinstance(x, str):
+        return x
     if isinstance(x, (list, tuple)):
         return ", ".join(filter(None, (_name(i) for i in x)))
     for attr in ("name", "short", "title"):
