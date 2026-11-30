@@ -28,6 +28,7 @@ button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(-
   border-radius:8px;padding:6px 12px}
 button:hover{border-color:var(--accent);color:var(--accent)}
 button:disabled{opacity:.5;cursor:default}
+.banner.info{background:var(--accent-soft);color:var(--accent)}
 .banner{margin:8px 28px 0;padding:9px 14px;border-radius:8px;background:var(--warn-soft);
   color:var(--warn);font-size:13.5px}
 main{display:grid;grid-template-columns:1.1fr 1fr;gap:16px;padding:14px 28px 28px}
@@ -129,7 +130,7 @@ function lessons(list, live) {
   return list.map(l => {
     const cls = !live ? "" : (now >= l.from && now < l.to) ? "now" : (now >= l.to ? "past" : "");
     return `<div class="row ${cls}"><div class="t">${esc(l.from)}–${esc(l.to)}</div>
-      <div class="main"><div class="title">${esc(l.subject || "—")}${l.klass ? `<span class="tag">${esc(l.klass)}</span>` : ""}</div>
+      <div class="main"><div class="title">${esc(l.subject || "—")}${l.klass ? `<span class="tag">${esc(l.klass)}</span>` : ""}${l.note ? `<span class="tag warn">${esc(l.note)}</span>` : ""}</div>
       <div class="meta">${l.period ? l.period + ". hodina" : ""}${l.room ? " · učebňa " + esc(l.room) : ""}</div></div></div>`;
   }).join("");
 }
@@ -204,7 +205,8 @@ $("addform").addEventListener("submit", e => {
 function render() {
   const d = DATA;
   if (!d || d.empty) { $("updated").textContent = "Načítavam dáta…"; tasks(); return; }
-  $("errors").innerHTML = (d.errors || []).map(e => `<div class="banner">⚠ ${esc(e)}</div>`).join("");
+  $("errors").innerHTML = (d.errors || []).map(e => `<div class="banner">⚠ ${esc(e)}</div>`).join("")
+    + (d.info || []).map(e => `<div class="banner info">ℹ ${esc(e)}</div>`).join("");
   $("updated").textContent = "Aktualizované " + hhmm(new Date(d.generated));
   $("today").innerHTML = lessons(d.timetable.today, true);
   $("n-today").textContent = d.timetable.today.length || "";

@@ -45,6 +45,38 @@ def _iso(d):
 
 
 # ---------------------------------------------------------------- EduPage
+
+SKIP_TYPES = {"H_CLEARCACHE", "H_CLEARDBI", "H_CLEARISICDATA", "H_CLEARPLANS", "H_USERPHOTO",
+              "H_SETTINGS", "H_EDUSETTINGS", "H_IGROUPS", "H_PROCESSTYPES", "H_ATTENDANCE",
+              "H_BEE", "H_DAILYPLAN", "H_TIMETABLE", "SETTINGS", "TWO_FACTOR_AUTHENTICATION"}
+KIND_SK = {
+    "MESSAGE": "Správa", "H_HOMEWORK": "Domáca úloha", "HOMEWORK": "Domáca úloha",
+    "SUBSTITUTION": "Suplovanie", "H_SUBSTITUTION": "Suplovanie", "GRADE": "Známka",
+    "H_GRADES": "Známky", "NEWS": "Oznam", "EVENT": "Udalosť", "SCHOOL_EVENT": "Školská udalosť",
+    "EXCURSION": "Exkurzia", "CLASS_BOOK": "Triedna kniha", "POLL": "Anketa",
+    "GENERIC_NOTIFICATION": "Oznámenie", "TEACHER_MEETING": "Porada", "CHANGE_ROOM": "Zmena učebne",
+}
+
+
+def _notification(n):
+    """TimelineEvent -> čitateľný záznam (alebo None, ak je technický / zmazaný)."""
+    if getattr(n, "is_removed", False):
+        return None
+    et = getattr(n, "event_type", None)
+    et_name = getattr(et, "name", None) or str(et or "")
+    if et_name in SKIP_TYPES:
+        return None
+    kind = KIND_SK.get(et_name, et_name.replace("_", " ").capitalize() if et_name else "Oznámenie")
+    author = _name(getattr(n, "author", None))
+    if author in ("*", "None"):
+        author = ""
+    text = " ".join(str(getattr(n, "text", "") or "").split())
+    if not text:
+        text = kind + (f" – {author}" if author else "")
+    elif author:
+        text = f"{text} ({author})" if len(text) < 200 else text
+    return {"time": _iso(getattr(n, "timestamp", "")), "kind": kind, "text": text[:300]}
+
 def _timetable(ep, day):
     getter = getattr(ep, "get_my_timetable", None) or ep.get_timetable
     tt = getter(day)
@@ -52,13 +84,13 @@ def _timetable(ep, day):
     out = []
     for l in lessons:
         out.append({
-            "from": _hhmm(getattr(l, "start_of_lesson", None)),
-            "to": _hhmm(getattr(l, "end_of_lesson", None)),
+            "from": _hhmm(getattr(l, "start_time", None) or getattr(l, "start_of_lesson", None)),
+            "to": _hhmm(getattr(l, "end_time", None) or getattr(l, "end_of_lesson", None)),
             "period": getattr(l, "period", ""),
             "subject": _name(getattr(l, "subject", None)),
             "room": _name(getattr(l, "classrooms", None)),
             "klass": _name(getattr(l, "classes", None)),
-            "note": "",
+            "note": "zrušené" if getattr(l, "is_cancelled", False) else "",
         })
     out.sort(key=lambda x: x["from"])
     return out
@@ -78,12 +110,12 @@ def fetch_edupage(cfg, result):
             result["errors"].append(f"EduPage rozvrh ({key}): {e}")
 
     try:
-        for n in ep.get_notifications()[:15]:
-            result["notifications"].append({
-                "time": _iso(getattr(n, "timestamp", "") or getattr(n, "date", "")),
-                "kind": type(n).__name__,
-                "text": str(getattr(n, "text", None) or getattr(n, "content", None) or n)[:300],
-            })
+        for n in ep.get_notifications():
+            item = _notification(n)
+            if item:
+                result["notifications"].append(item)
+            if len(result["notifications"]) >= 15:
+                break
     except Exception as e:
         result["errors"].append(f"EduPage notifikácie: {e}")
 
@@ -117,9 +149,16 @@ def fetch_outlook(cfg, result):
     items = ns.GetDefaultFolder(9).Items
     items.IncludeRecurrences = True
     items.Sort("[Start]")
-    fmt = "%m/%d/%Y %H:%M"
-    flt = f"[Start] >= '{start.strftime(fmt)}' AND [Start] < '{end.strftime(fmt)}'"
-    for it in items.Restrict(flt):
+    total_cal = items.Count
+    found = []
+    for fmt in ("%m/%d/%Y %H:%M", "%m/%d/%Y %I:%M %p"):   # formát závisí od jazyka Windows
+        flt = f"[Start] >= '{start.strftime(fmt)}' AND [Start] < '{end.strftime(fmt)}'"
+        found = list(items.Restrict(flt))
+        if found:
+            break
+    if not found:
+        result["info"].append(f"Outlook kalendár: v kalendári je {total_cal} položiek, v najbližších {days} dňoch žiadna.")
+    for it in found:
         try:
             result["calendar"].append({
                 "start": _iso(_py_dt(it.Start)),
@@ -137,6 +176,7 @@ def fetch_outlook(cfg, result):
     inbox = ns.GetDefaultFolder(6).Items
     inbox.Sort("[ReceivedTime]", True)
     preview = cfg.get("mail_preview", True)
+    total_mail = inbox.Count
     for i, m in enumerate(inbox):
         if i > 300 or len(result["mail"]) >= 20:
             break
@@ -160,6 +200,8 @@ def fetch_outlook(cfg, result):
             })
         except Exception:
             continue
+    if not result["mail"]:
+        result["info"].append(f"Outlook pošta: Doručená pošta má {total_mail} správ, za posledné dni nič neprečítané ani označené.")
 
 
 # ---------------------------------------------------------------- hlavná funkcia
@@ -167,7 +209,7 @@ def collect():
     cfg = load_config()
     result = {
         "generated": dt.datetime.now().isoformat(timespec="seconds"),
-        "errors": [],
+        "errors": [], "info": [],
         "timetable": {"today": [], "tomorrow": []},
         "calendar": [], "mail": [], "notifications": [], "homework": [],
     }
@@ -204,7 +246,7 @@ def demo():
 
     data = {
         "generated": now.isoformat(timespec="seconds"),
-        "errors": [],
+        "errors": [], "info": [],
         "timetable": {
             "today": [
                 lesson("07:30", "08:15", 1, "Odborný výcvik", "D12", "2.ME"),
