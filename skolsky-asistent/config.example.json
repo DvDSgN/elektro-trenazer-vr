@@ -12,5 +12,10 @@
   },
   "app": {
     "port": 8765
+  },
+  "ai": {
+    "enabled": true,
+    "api_key": "",
+    "model": "claude-haiku-5-5"
   }
 }

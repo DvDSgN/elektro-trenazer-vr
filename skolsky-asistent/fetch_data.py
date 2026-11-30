@@ -143,67 +143,76 @@ def fetch_outlook(cfg, result):
 
     ns = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
     now = dt.datetime.now()
-
-    # --- kalendár
     days = int(cfg.get("calendar_days", 7))
     start = now.replace(hour=0, minute=0)
     end = start + dt.timedelta(days=days)
-    items = ns.GetDefaultFolder(9).Items
-    items.IncludeRecurrences = True
-    items.Sort("[Start]")
-    total_cal = items.Count
-    found = []
-    for fmt in ("%m/%d/%Y %H:%M", "%m/%d/%Y %I:%M %p"):   # formát závisí od jazyka Windows
-        flt = f"[Start] >= '{start.strftime(fmt)}' AND [Start] < '{end.strftime(fmt)}'"
-        found = list(items.Restrict(flt))
-        if found:
-            break
-    if not found:
-        result["info"].append(f"Outlook kalendár: v kalendári je {total_cal} položiek, v najbližších {days} dňoch žiadna.")
-    for it in found:
-        try:
-            result["calendar"].append({
-                "start": _iso(_py_dt(it.Start)),
-                "end": _iso(_py_dt(it.End)),
-                "title": str(it.Subject or "(bez názvu)"),
-                "location": str(it.Location or ""),
-                "allday": bool(it.AllDayEvent),
-            })
-        except Exception:
-            continue
-    result["calendar"].sort(key=lambda e: e["start"])
-
-    # --- pošta: neprečítaná, označená vlajkou alebo s vysokou dôležitosťou
     since = now - dt.timedelta(days=int(cfg.get("mail_days", 3)))
-    inbox = ns.GetDefaultFolder(6).Items
-    inbox.Sort("[ReceivedTime]", True)
     preview = cfg.get("mail_preview", True)
-    total_mail = inbox.Count
-    for i, m in enumerate(inbox):
-        if i > 300 or len(result["mail"]) >= 20:
-            break
+    stores_info = []
+
+    # Prejdi VŠETKY účty (školský M365 nemusí byť predvolený)
+    for store in ns.Stores:
+        name = str(store.DisplayName)
+        n_cal = n_mail = 0
+
+        # --- kalendár
         try:
-            received = _py_dt(m.ReceivedTime)
-            if received < since:
-                break
-            unread = bool(m.UnRead)
-            flagged = getattr(m, "FlagStatus", 0) == 2
-            important = getattr(m, "Importance", 1) == 2
-            if not (unread or flagged or important):
-                continue
-            result["mail"].append({
-                "from": str(m.SenderName or ""),
-                "subject": str(m.Subject or "(bez predmetu)"),
-                "received": _iso(received),
-                "unread": unread,
-                "flagged": flagged,
-                "important": important,
-                "preview": " ".join(str(m.Body or "").split())[:200] if preview else "",
-            })
+            items = store.GetDefaultFolder(9).Items
+            items.IncludeRecurrences = True
+            items.Sort("[Start]")
+            found = []
+            for fmt in ("%m/%d/%Y %H:%M", "%m/%d/%Y %I:%M %p"):  # formát závisí od jazyka Windows
+                flt = f"[Start] >= '{start.strftime(fmt)}' AND [Start] < '{end.strftime(fmt)}'"
+                found = list(items.Restrict(flt))
+                if found:
+                    break
+            for it in found:
+                try:
+                    result["calendar"].append({
+                        "start": _iso(_py_dt(it.Start)), "end": _iso(_py_dt(it.End)),
+                        "title": str(it.Subject or "(bez názvu)"), "location": str(it.Location or ""),
+                        "allday": bool(it.AllDayEvent),
+                    })
+                    n_cal += 1
+                except Exception:
+                    continue
         except Exception:
-            continue
-    if not result["mail"]:
-        result["info"].append(f"Outlook pošta: Doručená pošta má {total_mail} správ, za posledné dni nič neprečítané ani označené.")
+            pass
+
+        # --- pošta: neprečítaná, s vlajkou alebo vysokou dôležitosťou
+        try:
+            inbox = store.GetDefaultFolder(6).Items
+            inbox.Sort("[ReceivedTime]", True)
+            for i, m in enumerate(inbox):
+                if i > 300 or n_mail >= 20:
+                    break
+                try:
+                    received = _py_dt(m.ReceivedTime)
+                    if received < since:
+                        break
+                    unread = bool(m.UnRead)
+                    flagged = getattr(m, "FlagStatus", 0) == 2
+                    important = getattr(m, "Importance", 1) == 2
+                    if not (unread or flagged or important):
+                        continue
+                    body = " ".join(str(m.Body or "").split())
+                    result["mail"].append({
+                        "from": str(m.SenderName or ""), "subject": str(m.Subject or "(bez predmetu)"),
+                        "received": _iso(received), "unread": unread, "flagged": flagged,
+                        "important": important,
+                        "preview": body[:200] if preview else "",
+                        "body": body[:1500],
+                    })
+                    n_mail += 1
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        stores_info.append(f"{name}: {n_cal} udalostí, {n_mail} správ")
+
+    result["calendar"].sort(key=lambda e: e["start"])
+    result["mail"].sort(key=lambda m: m["received"], reverse=True)
+    result["info"].append("Outlook účty – " + "; ".join(stores_info))
 
 
 # ---------------------------------------------------------------- hlavná funkcia
@@ -230,6 +239,14 @@ def collect():
             fetch_outlook(ol, result)
         except Exception as e:
             result["errors"].append(f"Outlook: {e}")
+
+    try:
+        import analyze
+        result.update({"priorities": [], "digest": ""})
+        res = analyze.run(result, cfg)
+        result["priorities"], result["digest"], result["ai"] = res["items"], res.get("digest", ""), res.get("ai", False)
+    except Exception as e:
+        result["errors"].append(f"Analýza: {e}")
 
     DATA_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     return result
@@ -288,6 +305,22 @@ def demo():
             {"title": "Protokol z merania", "subject": "Odborný výcvik", "due": at(4, 0)},
         ],
     }
+    def day(n):
+        return (today + dt.timedelta(days=n)).date().isoformat()
+
+    data["ai"] = True
+    data["digest"] = ("Dnes máš jednu zmenu rozvrhu na štvrtok a čaká ťa potvrdenie licencie. "
+                      "Najbližší termín je odovzdanie podkladov ku grantu o 5 dní.")
+    data["priorities"] = [
+        {"title": "Zmena rozvrhu na štvrtok (exkurzia 3. ročníkov)", "source": "email", "from": "Vedenie školy",
+         "importance": "high", "deadline": day(3), "action": "Skontrolovať rozvrh a upraviť plán hodín",
+         "why": "Vo štvrtok odpadnú hodiny 3.ME kvôli exkurzii."},
+        {"title": "Zápis do triednej knihy", "source": "edupage", "from": "EduPage",
+         "importance": "medium", "deadline": day(4), "action": "Doplniť zápisy", "why": "Pripomienka od triedneho učiteľa."},
+        {"title": "Potvrdenie akademickej licencie", "source": "email", "from": "Dodávateľ licencií",
+         "importance": "medium", "deadline": None, "action": "Počkať na licenčné kľúče (do 3 prac. dní)",
+         "why": "Objednávka bola prijatá."},
+    ]
     DATA_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     return data
 
