@@ -105,8 +105,8 @@ main{display:grid;grid-template-columns:1.1fr 1fr;gap:16px;padding:14px 28px 28p
       <div id="tasks"></div>
       <form class="add" id="addform"><input id="newtask" placeholder="Pridať vlastnú úlohu…" autocomplete="off"><button>Pridať</button></form>
     </section>
-    <section class="card"><h2>Dôležité e-maily <span class="count" id="n-mail"></span></h2><div id="mail"></div></section>
-    <section class="card"><h2>EduPage – oznámenia <span class="count" id="n-notif"></span></h2><div id="notifs"></div></section>
+    <section class="card"><h2>E-maily, ktoré sa ťa týkajú <span class="count" id="n-mail"></span></h2><div id="mail"></div></section>
+    <section class="card"><h2>EduPage – oznámenia pre teba <span class="count" id="n-notif"></span></h2><div id="notifs"></div></section>
   </div>
 </main>
 
@@ -181,21 +181,33 @@ function notifs(list) {
     <div class="meta">${esc(n.kind)}${n.time ? " · " + rel(new Date(n.time)) : ""}</div></div></div>`).join("");
 }
 
+function bucket(p) {
+  if (!p.deadline) return [9, "Bez termínu"];
+  const k = dayDiff(new Date(p.deadline + "T00:00:00"));
+  if (k < 0) return [0, "Po termíne"];
+  if (k === 0) return [1, "Dnes"];
+  if (k === 1) return [2, "Zajtra"];
+  if (k <= 7) return [3, "Tento týždeň"];
+  return [4, "Neskôr"];
+}
+
 function prio(list) {
-  if (!list.length) return empty("Nič dôležité nenájdené. 🎉");
-  return list.map(p => {
-    let when = `<div class="when none">bez termínu</div>`;
-    if (p.deadline) {
-      const d = new Date(p.deadline + "T00:00:00"), k = dayDiff(d);
-      const lab = k < 0 ? "po termíne" : k === 0 ? "DNES" : k === 1 ? "ZAJTRA" : dayLabel(d);
-      when = `<div class="when ${k <= 1 ? "soon" : ""}">${esc(lab)}</div>`;
-    }
-    const src = p.source === "email" ? "e-mail" : "EduPage";
-    return `<div class="pi ${esc(p.importance)}">${when}<div class="main">
-      <div class="title">${esc(p.title)}</div>
-      ${p.action ? `<div class="act">➜ ${esc(p.action)}</div>` : ""}
-      <div class="meta">${esc(src)}${p.from ? " · " + esc(p.from) : ""}${p.why ? " · " + esc(p.why) : ""}</div></div></div>`;
-  }).join("");
+  if (!list.length) return empty("Nič, čo by sa ťa týkalo. 🎉");
+  const groups = {};
+  list.forEach(p => { const [o, l] = bucket(p); (groups[o] ??= {l, items: []}).items.push(p); });
+  return Object.keys(groups).sort((a, b) => a - b).map(o => `<div class="day">${esc(groups[o].l)}</div>` +
+    groups[o].items.map(p => {
+      let when = `<div class="when none">—</div>`;
+      if (p.deadline) {
+        const d = new Date(p.deadline + "T00:00:00"), k = dayDiff(d);
+        when = `<div class="when ${k <= 1 ? "soon" : ""}">${esc(d.toLocaleDateString("sk-SK", {weekday: "short", day: "numeric", month: "numeric"}))}</div>`;
+      }
+      const src = {email: "e-mail", edupage: "EduPage"}[p.source] || p.source;
+      return `<div class="pi ${esc(p.importance)}">${when}<div class="main">
+        <div class="title">${esc(p.title)}</div>
+        ${p.action ? `<div class="act">➜ ${esc(p.action)}</div>` : ""}
+        <div class="meta">${esc(src)}${p.from ? " · " + esc(p.from) : ""}${p.why ? " · " + esc(p.why) : ""}</div></div></div>`;
+    }).join("")).join("");
 }
 
 /* ---- úlohy: EduPage + označené maily + vlastné (uložené v prehliadači) ---- */
@@ -245,17 +257,19 @@ function render() {
   $("prio").innerHTML = prio(pr);
   $("n-prio").textContent = pr.length || "";
   $("digest").textContent = d.digest || "";
-  $("ai-badge").textContent = d.ai ? "spracoval Claude" : "jednoduché hľadanie (bez AI)";
+  $("ai-badge").textContent = d.ai ? "spracoval Claude" : "filtrované podľa mena, tried a termínov";
   $("today").innerHTML = lessons(d.timetable.today, true);
   $("n-today").textContent = d.timetable.today.length || "";
   $("tomorrow").innerHTML = lessons(d.timetable.tomorrow, false);
   const cal = d.calendar.filter(e => new Date(e.end) > new Date());
   $("calendar").innerHTML = calendar(cal);
   $("n-cal").textContent = cal.length || "";
-  $("mail").innerHTML = mail(d.mail);
-  $("n-mail").textContent = d.mail.length || "";
-  $("notifs").innerHTML = notifs(d.notifications);
-  $("n-notif").textContent = d.notifications.length || "";
+  const mm = d.mail.filter(m => m.relevant !== false), nn = d.notifications.filter(n => n.relevant !== false);
+  const hid = (a, b) => a.length > b.length ? `<div class="empty">+ ${a.length - b.length} ďalších (netýkajú sa ťa, skryté)</div>` : "";
+  $("mail").innerHTML = mail(mm) + hid(d.mail, mm);
+  $("n-mail").textContent = mm.length || "";
+  $("notifs").innerHTML = notifs(nn) + hid(d.notifications, nn);
+  $("n-notif").textContent = nn.length || "";
   tasks();
 }
 

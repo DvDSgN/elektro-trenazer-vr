@@ -138,6 +138,17 @@ def _py_dt(x):
     return dt.datetime(x.year, x.month, x.day, x.hour, x.minute)
 
 
+def _addr(m):
+    """SMTP adresa odosielateľa (aj pre interných používateľov Exchange)."""
+    try:
+        if str(m.SenderEmailType) == "SMTP":
+            return str(m.SenderEmailAddress).lower()
+        u = m.Sender.GetExchangeUser()
+        return str(u.PrimarySmtpAddress).lower() if u else ""
+    except Exception:
+        return ""
+
+
 def fetch_outlook(cfg, result):
     import win32com.client
 
@@ -153,6 +164,8 @@ def fetch_outlook(cfg, result):
     # Prejdi VŠETKY účty (školský M365 nemusí byť predvolený)
     for store in ns.Stores:
         name = str(store.DisplayName)
+        if "@" in name:
+            result["accounts"].append(name)
         n_cal = n_mail = 0
 
         # --- kalendár
@@ -197,7 +210,7 @@ def fetch_outlook(cfg, result):
                         continue
                     body = " ".join(str(m.Body or "").split())
                     result["mail"].append({
-                        "from": str(m.SenderName or ""), "subject": str(m.Subject or "(bez predmetu)"),
+                        "from": str(m.SenderName or ""), "from_addr": _addr(m), "subject": str(m.Subject or "(bez predmetu)"),
                         "received": _iso(received), "unread": unread, "flagged": flagged,
                         "important": important,
                         "preview": body[:200] if preview else "",
@@ -220,7 +233,7 @@ def collect():
     cfg = load_config()
     result = {
         "generated": dt.datetime.now().isoformat(timespec="seconds"),
-        "errors": [], "info": [],
+        "errors": [], "info": [], "accounts": [],
         "timetable": {"today": [], "tomorrow": []},
         "calendar": [], "mail": [], "notifications": [], "homework": [],
     }

@@ -68,10 +68,22 @@ def with_ai(data, ai_cfg):
     return res
 
 
-# ------------------------------------------------------------ záloha bez AI
+# ------------------------------------------------------------ lokálny filter relevantnosti (bez AI)
+import unicodedata
+
 DATE_RE = re.compile(r"\b(\d{1,2})\.\s?(\d{1,2})\.(?:\s?(\d{4}))?")
-KEYWORDS = ("termín", "do ", "odovzda", "najneskôr", "urgent", "dôležit", "zmena", "suplov",
-            "porada", "schôdz", "podklady", "vyplniť", "doplniť", "zrušen")
+DEADLINE_WORDS = ("termin", "najneskor", "odovzda", "do konca", "uzavierk", "podklady", "vyplnit", "doplnit")
+ACTION_WORDS = ("porada", "schodz", "zmena", "zrusen", "suplov", "konzultac", "skolenie", "exkurzi",
+                "pozor", "dolezit", "urgent", "prosim", "treba", "potvrd", "klasifikac", "hodnotenie")
+DEFAULT_NAMES = ["david", "segin"]
+DEFAULT_IGNORE = ["newsletter", "odhlasit", "unsubscribe", "reklama", "zlava", "akcia -", "vyhrat",
+                  "vyhrajte", "prusa research", "printables", "webinar"]
+THRESHOLD = 3
+
+
+def norm(s):
+    s = unicodedata.normalize("NFD", str(s).lower())
+    return "".join(c for c in s if unicodedata.category(c) != "Mn")
 
 
 def _find_deadline(text):
@@ -87,33 +99,129 @@ def _find_deadline(text):
             continue
         if day >= today and (best is None or day < best):
             best = day
-    low = text.lower()
-    for i, name in enumerate(["pondelka", "utorka", "stredy", "štvrtka", "piatku", "soboty", "nedele"]):
+    low = norm(text)
+    for i, name in enumerate(["pondelka", "utorka", "stredy", "stvrtka", "piatku", "soboty", "nedele"]):
         if "do " + name in low:
             day = today + dt.timedelta(days=(i - today.weekday()) % 7 or 7)
             if best is None or day < best:
                 best = day
+    if "do zajtra" in low or "zajtra" in low and "najneskor" in low:
+        best = min(best, today + dt.timedelta(days=1)) if best else today + dt.timedelta(days=1)
     return best.isoformat() if best else None
 
 
-def heuristic(data):
-    items = []
+def _profile(data, cfg):
+    p = cfg.get("profile", {})
+    names = [norm(x) for x in p.get("names", DEFAULT_NAMES)]
+    classes = {norm(x) for x in p.get("classes", [])}
+    for day in data.get("timetable", {}).values():           # tvoje triedy z rozvrhu
+        for l in day:
+            classes.update(norm(c.strip()) for c in str(l.get("klass", "")).split(",") if c.strip())
+    ignore = [norm(x) for x in p.get("ignore", DEFAULT_IGNORE)]
+    domains = {d.lower() for d in p.get("internal_domains", [])}
+    domains |= {a.split("@")[1].lower() for a in data.get("accounts", []) if "@" in a}
+    return names, {c for c in classes if len(c) >= 3}, ignore, domains
+
+
+def _mentions(text, names, classes):
+    low = norm(text)
+    if any(n in low for n in names):
+        return True
+    return any(re.search(r"(?<!\w)" + re.escape(c) + r"(?!\w)", low) for c in classes)
+
+
+def _score(text, names, classes, ignore, deadline):
+    low = norm(text)
+    sc = 0
+    if _mentions(text, names, classes):
+        sc += 3
+    if deadline:
+        sc += 2
+    if any(w in low for w in DEADLINE_WORDS):
+        sc += 1
+    if any(w in low for w in ACTION_WORDS):
+        sc += 1
+    if any(w in low for w in ignore):
+        sc -= 6
+    return sc
+
+
+def heuristic(data, cfg=None):
+    cfg = cfg or {}
+    names, classes, ignore, domains = _profile(data, cfg)
+    today = dt.date.today()
+    cand = []
+
     for m in data.get("mail", []):
         text = f"{m['subject']} {m.get('body') or m.get('preview') or ''}"
         dl = _find_deadline(text)
-        hit = any(k in text.lower() for k in KEYWORDS)
-        if m.get("flagged") or m.get("important") or dl or (m.get("unread") and hit):
-            items.append({"title": m["subject"][:80], "source": "email", "from": m["from"],
-                          "importance": "high" if (m.get("flagged") or m.get("important")) else "medium",
-                          "deadline": dl, "action": "", "why": (m.get("preview") or "")[:160]})
+        sc = _score(text, names, classes, ignore, dl)
+        addr = str(m.get("from_addr", ""))
+        internal = bool(addr and "@" in addr and addr.split("@")[1] in domains)
+        sc += 1 if internal else (-2 if addr and domains else 0)
+        if m.get("flagged") or m.get("important"):
+            sc += 4
+        m["relevant"] = sc >= THRESHOLD
+        if m["relevant"]:
+            cand.append({"title": m["subject"][:90], "source": "email", "from": m["from"],
+                         "importance": "high" if (m.get("flagged") or m.get("important")) else "medium",
+                         "deadline": dl, "action": "", "why": (m.get("preview") or m.get("body") or "")[:160], "_n": 1})
+
     for n in data.get("notifications", []):
         dl = _find_deadline(n["text"])
-        hit = any(k in n["text"].lower() for k in KEYWORDS) or n["kind"] in ("Suplovanie", "Domáca úloha")
-        if dl or hit:
-            items.append({"title": n["text"][:80], "source": "edupage", "from": n["kind"],
-                          "importance": "medium", "deadline": dl, "action": "", "why": ""})
-    items.sort(key=lambda i: (i["deadline"] or "9999", i["importance"] != "high"))
-    return {"digest": "", "items": items[:12], "ai": False}
+        sc = _score(n["text"], names, classes, ignore, dl)
+        if n["kind"] == "Suplovanie":
+            sc += 3                                    # môže meniť tvoj rozvrh
+        elif n["kind"] == "Domáca úloha":
+            sc -= 4                                    # práce žiakov / kolegov sa ťa väčšinou netýkajú
+        n["relevant"] = sc >= THRESHOLD
+        if n["relevant"]:
+            title = n["text"][:90]
+            cand.append({"title": title, "source": "edupage", "from": n["kind"], "importance": "medium",
+                         "deadline": dl, "action": "Skontrolovať, či sa ťa týka" if n["kind"] == "Suplovanie" else "",
+                         "why": "", "_n": 1})
+
+    for h in data.get("homework", []):
+        cand.append({"title": h["title"][:90], "source": "edupage", "from": h.get("subject", "Úloha"),
+                     "importance": "medium", "deadline": (h.get("due") or "")[:10] or None,
+                     "action": "", "why": "", "_n": 1})
+
+    for e in data.get("calendar", []):                 # stretnutia z kalendára na najbližšie 3 dni
+        day = e["start"][:10]
+        if day <= (today + dt.timedelta(days=3)).isoformat():
+            when = "celý deň" if e.get("allday") else e["start"][11:16]
+            cand.append({"title": e["title"][:90], "source": "kalendár", "from": "Outlook",
+                         "importance": "medium", "deadline": day, "action": "",
+                         "why": f"{when}{(' · ' + e['location']) if e.get('location') else ''}", "_n": 1})
+
+    # zlúč duplicity (rovnaký názov), zachovaj najskorší termín
+    merged = {}
+    for c in cand:
+        k = (norm(c["title"]), c["source"])
+        if k in merged:
+            merged[k]["_n"] += 1
+            if c["deadline"] and (not merged[k]["deadline"] or c["deadline"] < merged[k]["deadline"]):
+                merged[k]["deadline"] = c["deadline"]
+        else:
+            merged[k] = c
+    items = list(merged.values())
+    for c in items:
+        if c["_n"] > 1:
+            c["title"] += f" ({c['_n']}×)"
+        if c["deadline"] and c["deadline"] <= (today + dt.timedelta(days=2)).isoformat():
+            c["importance"] = "high"
+        c.pop("_n")
+    rank = {"high": 0, "medium": 1, "low": 2}
+    items.sort(key=lambda i: (i["deadline"] or "9999-99-99", rank[i["importance"]]))
+    items = items[:15]
+
+    soon = [i for i in items if i["deadline"]]
+    digest = f"Našiel som {len(items)} vecí, ktoré sa ťa týkajú."
+    if soon:
+        d = dt.date.fromisoformat(soon[0]["deadline"])
+        k = (d - today).days
+        digest += f" Najbližší termín: {soon[0]['title']} – " + ("dnes" if k <= 0 else "zajtra" if k == 1 else f"o {k} dní") + "."
+    return {"digest": digest if items else "", "items": items, "ai": False}
 
 
 def run(data, cfg):
@@ -124,4 +232,4 @@ def run(data, cfg):
             return with_ai(data, ai_cfg)
         except Exception as e:
             data["errors"].append(f"AI analýza zlyhala, použité jednoduché hľadanie: {e}")
-    return heuristic(data)
+    return heuristic(data, cfg)

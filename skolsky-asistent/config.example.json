@@ -14,8 +14,24 @@
     "port": 8765
   },
   "ai": {
-    "enabled": true,
+    "enabled": false,
     "api_key": "",
     "model": "claude-haiku-5-5"
+  },
+  "profile": {
+    "names": [
+      "david",
+      "segin"
+    ],
+    "classes": [],
+    "internal_domains": [
+      "eduram.sk"
+    ],
+    "ignore": [
+      "newsletter",
+      "odhlasit",
+      "unsubscribe",
+      "prusa research"
+    ]
   }
 }
