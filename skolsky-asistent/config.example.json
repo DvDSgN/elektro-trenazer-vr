@@ -6,7 +6,7 @@
   },
   "outlook": {
     "enabled": true,
-    "mail_days": 3,
+    "mail_days": 14,
     "calendar_days": 7,
     "mail_preview": true
   },

@@ -157,7 +157,7 @@ def fetch_outlook(cfg, result):
     days = int(cfg.get("calendar_days", 7))
     start = now.replace(hour=0, minute=0)
     end = start + dt.timedelta(days=days)
-    since = now - dt.timedelta(days=int(cfg.get("mail_days", 3)))
+    since = now - dt.timedelta(days=int(cfg.get("mail_days", 14)))
     preview = cfg.get("mail_preview", True)
     stores_info = []
 
@@ -192,12 +192,12 @@ def fetch_outlook(cfg, result):
         except Exception:
             pass
 
-        # --- pošta: neprečítaná, s vlajkou alebo vysokou dôležitosťou
+        # --- pošta: všetky správy (aj prečítané) za posledných mail_days dní; relevantné vyberie analyze.py
         try:
             inbox = store.GetDefaultFolder(6).Items
             inbox.Sort("[ReceivedTime]", True)
             for i, m in enumerate(inbox):
-                if i > 300 or n_mail >= 20:
+                if i > 1500 or n_mail >= 150:
                     break
                 try:
                     received = _py_dt(m.ReceivedTime)
@@ -206,8 +206,6 @@ def fetch_outlook(cfg, result):
                     unread = bool(m.UnRead)
                     flagged = getattr(m, "FlagStatus", 0) == 2
                     important = getattr(m, "Importance", 1) == 2
-                    if not (unread or flagged or important):
-                        continue
                     body = " ".join(str(m.Body or "").split())
                     result["mail"].append({
                         "from": str(m.SenderName or ""), "from_addr": _addr(m), "subject": str(m.Subject or "(bez predmetu)"),
