@@ -74,7 +74,7 @@ def _call_gemini(ai_cfg, prompt):
     import urllib.request
 
     key = ai_cfg.get("api_key") or os.environ.get("GEMINI_API_KEY")
-    model = ai_cfg.get("model") or "gemini-2.5-flash"
+    model = ai_cfg.get("model") or "gemini-3.8-flash"
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     body = {
         "system_instruction": {"parts": [{"text": SYSTEM}]},
