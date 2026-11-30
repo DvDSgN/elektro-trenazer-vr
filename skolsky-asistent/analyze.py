@@ -68,12 +68,42 @@ def _parse_json(text):
     return json.loads(text[a:b + 1])
 
 
-def with_ai(data, cfg):
-    ai_cfg = cfg.get("ai", {})
+def _call_gemini(ai_cfg, prompt):
+    """Gemini API cez čisté HTTP (netreba inštalovať žiadnu knižnicu)."""
+    import urllib.error
+    import urllib.request
+
+    key = ai_cfg.get("api_key") or os.environ.get("GEMINI_API_KEY")
+    model = ai_cfg.get("model") or "gemini-2.5-flash"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    body = {
+        "system_instruction": {"parts": [{"text": SYSTEM}]},
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 4000, "temperature": 0.2},
+    }
+    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST",
+                                 headers={"Content-Type": "application/json", "x-goog-api-key": key})
+    try:
+        with urllib.request.urlopen(req, timeout=90) as r:
+            res = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Gemini HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:300]}")
+    return "".join(p.get("text", "") for p in res["candidates"][0]["content"]["parts"])
+
+
+def _call_claude(ai_cfg, prompt):
     import anthropic
 
     key = ai_cfg.get("api_key") or os.environ.get("ANTHROPIC_API_KEY")
-    client = anthropic.Anthropic(api_key=key)
+    msg = anthropic.Anthropic(api_key=key).messages.create(
+        model=ai_cfg.get("model", "claude-haiku-5-5"), max_tokens=3000, system=SYSTEM,
+        messages=[{"role": "user", "content": prompt}])
+    return msg.content[0].text
+
+
+def with_ai(data, cfg):
+    ai_cfg = cfg.get("ai", {})
+    provider = ai_cfg.get("provider", "claude")
     today = dt.date.today()
     items = _items_for_ai(data)
     if not items:
@@ -81,20 +111,15 @@ def with_ai(data, cfg):
     prompt = (f"Dnes je {DAYS_SK[today.weekday()]} {today.isoformat()}.\n{_context(data, cfg)}\n\n"
               + "\n\n".join(items))[:80000]
     cache = BASE / "ai_cache.json"                         # rovnaký vstup = rovnaká odpoveď, bez platenia
-    h = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+    h = hashlib.sha256((provider + prompt).encode("utf-8")).hexdigest()
     try:
         c = json.loads(cache.read_text(encoding="utf-8"))
         if c.get("hash") == h:
             return c["result"]
     except Exception:
         pass
-    msg = client.messages.create(
-        model=ai_cfg.get("model", "claude-haiku-5-5"),
-        max_tokens=3000,
-        system=SYSTEM,
-        messages=[{"role": "user", "content": prompt}],
-    )
-    res = _parse_json(msg.content[0].text)
+    text = (_call_gemini if provider == "gemini" else _call_claude)(ai_cfg, prompt)
+    res = _parse_json(text)
     res["items"] = [i for i in res.get("items", []) if isinstance(i, dict) and i.get("title")][:12]
     res["ai"] = True
     try:
@@ -270,7 +295,7 @@ def heuristic(data, cfg=None):
 
 def run(data, cfg):
     ai_cfg = cfg.get("ai", {})
-    has_key = ai_cfg.get("api_key") or os.environ.get("ANTHROPIC_API_KEY")
+    has_key = ai_cfg.get("api_key") or os.environ.get("GEMINI_API_KEY" if ai_cfg.get("provider") == "gemini" else "ANTHROPIC_API_KEY")
     if ai_cfg.get("enabled", True) and has_key:
         try:
             return with_ai(data, cfg)

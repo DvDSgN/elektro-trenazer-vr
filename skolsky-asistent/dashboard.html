@@ -257,7 +257,7 @@ function render() {
   $("prio").innerHTML = prio(pr);
   $("n-prio").textContent = pr.length || "";
   $("digest").textContent = d.digest || "";
-  $("ai-badge").textContent = d.ai ? "spracoval Claude" : "filtrované podľa mena, tried a termínov";
+  $("ai-badge").textContent = d.ai ? "spracovala AI" : "filtrované podľa mena, tried a termínov";
   $("today").innerHTML = lessons(d.timetable.today, true);
   $("n-today").textContent = d.timetable.today.length || "";
   $("tomorrow").innerHTML = lessons(d.timetable.tomorrow, false);

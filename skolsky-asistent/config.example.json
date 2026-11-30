@@ -15,8 +15,9 @@
   },
   "ai": {
     "enabled": false,
+    "provider": "gemini",
     "api_key": "",
-    "model": "claude-haiku-5-5"
+    "model": "gemini-2.5-flash"
   },
   "profile": {
     "names": [
