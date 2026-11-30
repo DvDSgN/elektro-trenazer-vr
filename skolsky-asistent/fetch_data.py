@@ -77,7 +77,9 @@ def _notification(n):
         text = kind + (f" – {author}" if author else "")
     elif author:
         text = f"{text} ({author})" if len(text) < 200 else text
-    return {"time": _iso(getattr(n, "timestamp", "")), "kind": kind, "text": text[:300]}
+    recipient = _name(getattr(n, "recipient", None))
+    return {"id": getattr(n, "event_id", None), "time": _iso(getattr(n, "timestamp", "")), "kind": kind,
+            "author": author, "recipient": "" if recipient == "None" else recipient, "text": text[:600]}
 
 def _timetable(ep, day):
     getter = getattr(ep, "get_my_timetable", None) or ep.get_timetable
@@ -112,11 +114,21 @@ def fetch_edupage(cfg, result):
             result["errors"].append(f"EduPage rozvrh ({key}): {e}")
 
     try:
+        events = {}
         for n in ep.get_notifications():
+            events[getattr(n, "event_id", id(n))] = n
+        days = int(cfg.get("history_days", 14))
+        try:                                     # aj staršie správy a oznámenia
+            for n in ep.get_notifications_history(today - dt.timedelta(days=days)):
+                events.setdefault(getattr(n, "event_id", id(n)), n)
+        except Exception as e:
+            result["info"].append(f"EduPage história sa nenačítala ({type(e).__name__}); zobrazené sú len najnovšie oznámenia.")
+        ordered = sorted(events.values(), key=lambda n: str(getattr(n, "timestamp", "")), reverse=True)
+        for n in ordered:
             item = _notification(n)
             if item:
                 result["notifications"].append(item)
-            if len(result["notifications"]) >= 15:
+            if len(result["notifications"]) >= 80:
                 break
     except Exception as e:
         result["errors"].append(f"EduPage notifikácie: {e}")
@@ -149,7 +161,7 @@ def _addr(m):
         return ""
 
 
-def fetch_outlook(cfg, result):
+def _fetch_outlook(cfg, result):
     import win32com.client
 
     ns = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
@@ -224,6 +236,15 @@ def fetch_outlook(cfg, result):
     result["calendar"].sort(key=lambda e: e["start"])
     result["mail"].sort(key=lambda m: m["received"], reverse=True)
     result["info"].append("Outlook účty – " + "; ".join(stores_info))
+
+
+def fetch_outlook(cfg, result):
+    import pythoncom
+    pythoncom.CoInitialize()          # nutné, keď to beží vo vlákne na pozadí
+    try:
+        _fetch_outlook(cfg, result)
+    finally:
+        pythoncom.CoUninitialize()
 
 
 # ---------------------------------------------------------------- hlavná funkcia

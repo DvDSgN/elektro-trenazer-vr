@@ -73,7 +73,8 @@ import unicodedata
 
 DATE_RE = re.compile(r"\b(\d{1,2})\.\s?(\d{1,2})\.(?:\s?(\d{4}))?")
 DEADLINE_WORDS = ("termin", "najneskor", "odovzda", "do konca", "uzavierk", "podklady", "vyplnit", "doplnit")
-ACTION_WORDS = ("porada", "schodz", "zmena", "zrusen", "suplov", "konzultac", "skolenie", "exkurzi",
+ACTION_WORDS = ("pozva", "pohovor", "dozor", "zabezpec", "hodnotiac", "kontrol", "navstev", "stretnutie",
+                "ziadame", "ziadam", "porada", "schodz", "zmena", "zrusen", "suplov", "konzultac", "skolenie", "exkurzi",
                 "pozor", "dolezit", "urgent", "prosim", "treba", "potvrd", "klasifikac", "hodnotenie")
 DEFAULT_NAMES = ["david", "segin"]
 DEFAULT_IGNORE = ["newsletter", "odhlasit", "unsubscribe", "reklama", "zlava", "akcia -", "vyhrat",
@@ -170,16 +171,23 @@ def heuristic(data, cfg=None):
     for n in data.get("notifications", []):
         dl = _find_deadline(n["text"])
         sc = _score(n["text"], names, classes, ignore, dl)
+        rec = norm(n.get("recipient", ""))
+        if "ucitel" in rec or any(x in rec for x in names):
+            sc += 2                                    # adresované učiteľom / tebe
+        if n["kind"] in ("Správa", "Oznam", "Oznámenie") and dl and dl <= (today + dt.timedelta(days=7)).isoformat():
+            sc += 1                                    # správa s blízkym termínom
+        if n["kind"] in ("Potvrdenie", "Confirmation"):
+            sc -= 5
         if n["kind"] == "Suplovanie":
             sc += 3                                    # môže meniť tvoj rozvrh
         elif n["kind"] == "Domáca úloha":
             sc -= 4                                    # práce žiakov / kolegov sa ťa väčšinou netýkajú
         n["relevant"] = sc >= THRESHOLD
         if n["relevant"]:
-            title = n["text"][:90]
+            title = n["text"][:90] + ("…" if len(n["text"]) > 90 else "")
             cand.append({"title": title, "source": "edupage", "from": n["kind"], "importance": "medium",
                          "deadline": dl, "action": "Skontrolovať, či sa ťa týka" if n["kind"] == "Suplovanie" else "",
-                         "why": "", "_n": 1})
+                         "why": n["text"][:220] if len(n["text"]) > 90 else "", "_n": 1})
 
     for h in data.get("homework", []):
         cand.append({"title": h["title"][:90], "source": "edupage", "from": h.get("subject", "Úloha"),
