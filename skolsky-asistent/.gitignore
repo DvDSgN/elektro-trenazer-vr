@@ -2,3 +2,4 @@ config.json
 data.json
 app.log
 __pycache__/
+ai_cache.json

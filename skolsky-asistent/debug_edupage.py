@@ -25,7 +25,7 @@ events = {}
 for n in ep.get_notifications():
     events[getattr(n, "event_id", id(n))] = ("aktuálne", n)
 try:
-    for n in ep.get_notifications_history(today - dt.timedelta(days=int(ed.get("history_days", 14)))):
+    for n in (getattr(ep, 'get_notification_history', None) or ep.get_notifications_history)(today - dt.timedelta(days=int(ed.get("history_days", 14)))):
         events.setdefault(getattr(n, "event_id", id(n)), ("história", n))
 except Exception as e:
     out.append(f"!! História zlyhala: {type(e).__name__}: {e}")

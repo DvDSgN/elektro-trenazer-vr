@@ -119,7 +119,7 @@ def fetch_edupage(cfg, result):
             events[getattr(n, "event_id", id(n))] = n
         days = int(cfg.get("history_days", 14))
         try:                                     # aj staršie správy a oznámenia
-            for n in ep.get_notifications_history(today - dt.timedelta(days=days)):
+            for n in (getattr(ep, 'get_notification_history', None) or ep.get_notifications_history)(today - dt.timedelta(days=days)):
                 events.setdefault(getattr(n, "event_id", id(n)), n)
         except Exception as e:
             result["info"].append(f"EduPage história sa nenačítala ({type(e).__name__}); zobrazené sú len najnovšie oznámenia.")
