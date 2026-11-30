@@ -64,8 +64,25 @@ def _context(data, cfg):
 
 
 def _parse_json(text):
+    """Vytiahne JSON z odpovede; ak je poškodený/orezaný, zachráni digest a kompletné položky."""
     a, b = text.find("{"), text.rfind("}")
-    return json.loads(text[a:b + 1])
+    try:
+        return json.loads(text[a:b + 1])
+    except (json.JSONDecodeError, ValueError):
+        pass
+    dec, items = json.JSONDecoder(), []
+    for m in re.finditer(r'\{\s*"title"', text):
+        try:
+            obj, _ = dec.raw_decode(text, m.start())
+            if isinstance(obj, dict):
+                items.append(obj)
+        except ValueError:
+            continue
+    d = re.search(r'"digest"\s*:\s*("(?:[^"\\]|\\.)*")', text)
+    digest = json.loads(d.group(1)) if d else ""
+    if not items and not digest:
+        raise ValueError("odpoveď AI sa nedala spracovať")
+    return {"digest": digest, "items": items}
 
 
 def _call_gemini(ai_cfg, prompt):
@@ -79,7 +96,21 @@ def _call_gemini(ai_cfg, prompt):
     body = {
         "system_instruction": {"parts": [{"text": SYSTEM}]},
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 4000, "temperature": 0.2},
+        "generationConfig": {
+            "responseMimeType": "application/json", "maxOutputTokens": 16000, "temperature": 0.2,
+            "responseSchema": {
+                "type": "OBJECT",
+                "properties": {
+                    "digest": {"type": "STRING"},
+                    "items": {"type": "ARRAY", "items": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "title": {"type": "STRING"}, "source": {"type": "STRING"}, "from": {"type": "STRING"},
+                            "importance": {"type": "STRING"}, "deadline": {"type": "STRING", "nullable": True},
+                            "action": {"type": "STRING"}, "why": {"type": "STRING"}},
+                        "required": ["title", "source", "importance"]}}},
+                "required": ["digest", "items"]},
+        },
     }
     req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST",
                                  headers={"Content-Type": "application/json", "x-goog-api-key": key})
@@ -88,7 +119,10 @@ def _call_gemini(ai_cfg, prompt):
             res = json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"Gemini HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:300]}")
-    return "".join(p.get("text", "") for p in res["candidates"][0]["content"]["parts"])
+    cand = res["candidates"][0]
+    if cand.get("finishReason") == "MAX_TOKENS":
+        pass                                   # odpoveď je orezaná – _parse_json zachráni, čo sa dá
+    return "".join(p.get("text", "") for p in cand.get("content", {}).get("parts", []))
 
 
 def _call_claude(ai_cfg, prompt):
@@ -121,6 +155,12 @@ def with_ai(data, cfg):
     text = (_call_gemini if provider == "gemini" else _call_claude)(ai_cfg, prompt)
     res = _parse_json(text)
     res["items"] = [i for i in res.get("items", []) if isinstance(i, dict) and i.get("title")][:12]
+    for i in res["items"]:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(i.get("deadline") or "")):
+            i["deadline"] = None
+        if i.get("importance") not in ("high", "medium", "low"):
+            i["importance"] = "medium"
+        i.setdefault("source", "edupage")
     res["ai"] = True
     try:
         cache.write_text(json.dumps({"hash": h, "result": res}, ensure_ascii=False), encoding="utf-8")
