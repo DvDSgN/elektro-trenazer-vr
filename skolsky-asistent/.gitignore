@@ -3,3 +3,6 @@ data.json
 app.log
 __pycache__/
 ai_cache.json
+gcal_client.json
+gcal_token.json
+gcal_state.json

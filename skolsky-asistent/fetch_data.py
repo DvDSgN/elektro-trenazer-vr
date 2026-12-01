@@ -285,6 +285,14 @@ def collect():
     except Exception as e:
         result["errors"].append(f"Analýza: {e}")
 
+    try:
+        import gcal
+        msg = gcal.sync(result, cfg)
+        if msg:
+            result["info"].append(msg)
+    except Exception as e:
+        result["errors"].append(f"Google Kalendár: {e}")
+
     DATA_FILE.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     return result
 

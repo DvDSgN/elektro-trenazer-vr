@@ -261,7 +261,7 @@ function render() {
   $("today").innerHTML = lessons(d.timetable.today, true);
   $("n-today").textContent = d.timetable.today.length || "";
   $("tomorrow").innerHTML = lessons(d.timetable.tomorrow, false);
-  const cal = d.calendar.filter(e => new Date(e.end) > new Date());
+  const cal = d.calendar.filter(e => new Date(e.end) > new Date() && dayDiff(new Date(e.start)) <= 7);
   $("calendar").innerHTML = calendar(cal);
   $("n-cal").textContent = cal.length || "";
   const mm = d.mail.filter(m => m.relevant !== false), nn = d.notifications.filter(n => n.relevant !== false);

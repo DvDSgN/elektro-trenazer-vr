@@ -7,7 +7,7 @@
   "outlook": {
     "enabled": true,
     "mail_days": 14,
-    "calendar_days": 7,
+    "calendar_days": 30,
     "mail_preview": true
   },
   "app": {
@@ -34,5 +34,9 @@
       "unsubscribe",
       "prusa research"
     ]
+  },
+  "gcal": {
+    "enabled": false,
+    "calendar_name": "Škola – asistent"
   }
 }

@@ -26,6 +26,7 @@ Odpovedz VÝHRADNE jedným JSON objektom v tvare:
             "from": "od koho",
             "importance": "high" | "medium" | "low",
             "deadline": "YYYY-MM-DD" alebo null,
+            "time": "HH:MM" (začiatok udalosti, ak je v texte uvedený čas) alebo null,
             "action": "čo treba urobiť (krátko)",
             "why": "1 veta prečo je to dôležité / zhrnutie"}]}
 Termín ("do piatku", "5.12.") prepočítaj na dátum podľa dnešného dátumu. Ak termín nie je, daj null.
@@ -107,6 +108,7 @@ def _call_gemini(ai_cfg, prompt):
                         "properties": {
                             "title": {"type": "STRING"}, "source": {"type": "STRING"}, "from": {"type": "STRING"},
                             "importance": {"type": "STRING"}, "deadline": {"type": "STRING", "nullable": True},
+                            "time": {"type": "STRING", "nullable": True},
                             "action": {"type": "STRING"}, "why": {"type": "STRING"}},
                         "required": ["title", "source", "importance"]}}},
                 "required": ["digest", "items"]},
@@ -158,6 +160,8 @@ def with_ai(data, cfg):
     for i in res["items"]:
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(i.get("deadline") or "")):
             i["deadline"] = None
+        if not re.fullmatch(r"\d{1,2}:\d{2}", str(i.get("time") or "")):
+            i["time"] = None
         if i.get("importance") not in ("high", "medium", "low"):
             i["importance"] = "medium"
         i.setdefault("source", "edupage")
@@ -212,6 +216,25 @@ def _find_deadline(text):
     return best.isoformat() if best else None
 
 
+TIME_RE = re.compile(r"(?:\bo\b|\bod\b|\bv\s+case(?:\s+od)?|\bzaciatok\b|\bna\b)?\s*\b(\d{1,2})(?:(:)|\.)(\d{2})\s*(hod|h\b)?")
+
+
+def _find_time(text):
+    """Prvý čas v správe vo formáte H:MM alebo H.MM hod -> 'HH:MM' (inak None)."""
+    low = norm(text)
+    for m in TIME_RE.finditer(low):
+        h, colon, mi, unit = int(m.group(1)), m.group(2), int(m.group(3)), m.group(4)
+        if not (colon or unit):
+            continue                                   # "9.45" bez "hod" môže byť dátum
+        if h < 24 and mi < 60:
+            # nebrať časť dátumu typu 30.11. (za minútami bez jednotky nasleduje bodka)
+            end = m.end()
+            if not colon and low[end:end + 1] == ".":
+                continue
+            return f"{h:02d}:{mi:02d}"
+    return None
+
+
 def _profile(data, cfg):
     p = cfg.get("profile", {})
     names = [norm(x) for x in p.get("names", DEFAULT_NAMES)]
@@ -263,11 +286,11 @@ def heuristic(data, cfg=None):
         sc += 1 if internal else (-2 if addr and domains else 0)
         if m.get("flagged") or m.get("important"):
             sc += 4
-        m["relevant"] = sc >= THRESHOLD
+        m["relevant"] = sc >= THRESHOLD or (bool(dl) and sc >= 2)
         if m["relevant"]:
             cand.append({"title": m["subject"][:90], "source": "email", "from": m["from"],
                          "importance": "high" if (m.get("flagged") or m.get("important")) else "medium",
-                         "deadline": dl, "action": "", "why": (m.get("preview") or m.get("body") or "")[:160], "_n": 1})
+                         "deadline": dl, "time": _find_time(text) if dl else None, "action": "", "why": (m.get("preview") or m.get("body") or "")[:160], "_n": 1})
 
     for n in data.get("notifications", []):
         dl = _find_deadline(n["text"])
@@ -283,11 +306,12 @@ def heuristic(data, cfg=None):
             sc += 3                                    # môže meniť tvoj rozvrh
         elif n["kind"] == "Domáca úloha":
             sc -= 4                                    # práce žiakov / kolegov sa ťa väčšinou netýkajú
-        n["relevant"] = sc >= THRESHOLD
+        n["relevant"] = sc >= THRESHOLD or (bool(dl) and sc >= 2)
         if n["relevant"]:
             title = n["text"][:90] + ("…" if len(n["text"]) > 90 else "")
             cand.append({"title": title, "source": "edupage", "from": n["kind"], "importance": "medium",
-                         "deadline": dl, "action": "Skontrolovať, či sa ťa týka" if n["kind"] == "Suplovanie" else "",
+                         "deadline": dl, "time": _find_time(n["text"]) if dl else None,
+                         "action": "Skontrolovať, či sa ťa týka" if n["kind"] == "Suplovanie" else "",
                          "why": n["text"][:220] if len(n["text"]) > 90 else "", "_n": 1})
 
     for h in data.get("homework", []):
